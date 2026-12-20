@@ -1,0 +1,562 @@
+{
+  "name": "WhatsApp Lead Router (Meta Cloud API → CRM)",
+  "nodes": [
+    {
+      "parameters": {
+        "multipleMethods": true,
+        "httpMethod": [
+          "GET",
+          "POST"
+        ],
+        "path": "whatsapp-lead-router",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1f0c1a10-0001-4a01-9b01-000000000001",
+      "name": "WhatsApp Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -900,
+        100
+      ],
+      "webhookId": "c1f0a3d2-5e4b-4c1a-9d2e-7b6f8a9c0d11"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1f0c1a10-0002-4a01-9b01-000000000002-c1",
+              "leftValue": "={{ $json.query['hub.mode'] }}",
+              "rightValue": "subscribe",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "1f0c1a10-0002-4a01-9b01-000000000002-c2",
+              "leftValue": "={{ $json.query['hub.verify_token'] }}",
+              "rightValue": "={{ $env.WHATSAPP_VERIFY_TOKEN }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1f0c1a10-0002-4a01-9b01-000000000002",
+      "name": "Verify Token OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -640,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.query['hub.challenge'] }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1f0c1a10-0003-4a01-9b01-000000000003",
+      "name": "Respond: hub.challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -380,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1f0c1a10-0004-4a01-9b01-000000000004-c1",
+              "leftValue": "={{ $json.body && $json.body.object === 'whatsapp_business_account' ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1f0c1a10-0004-4a01-9b01-000000000004",
+      "name": "Has Meta Event Body?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -380,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "EVENTS_RECEIVED",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "1f0c1a10-0005-4a01-9b01-000000000005",
+      "name": "Respond: 200 EVENTS_RECEIVED",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -120,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Forbidden",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "1f0c1a10-0006-4a01-9b01-000000000006",
+      "name": "Respond: 403 Forbidden",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -120,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Flattens the Meta WhatsApp Cloud API webhook payload into one item per inbound message.\n// Delivery/read status callbacks and empty payloads are skipped (returns [] and stops this branch).\nconst OPT_OUT_WORDS = ['stop', 'unsubscribe', 'opt out', 'optout', 'cancel'];\n\nfunction normaliseText(message) {\n  if (message.type === 'text') return message.text?.body ?? '';\n  if (message.type === 'button') return message.button?.text ?? '';\n  if (message.type === 'interactive') {\n    const interactive = message.interactive ?? {};\n    return (\n      interactive.button_reply?.title ??\n      interactive.list_reply?.title ??\n      interactive.button_reply?.id ??\n      ''\n    );\n  }\n  return '';\n}\n\nconst results = [];\n\nfor (const item of $input.all()) {\n  const body = item.json.body ?? {};\n  if (body.object !== 'whatsapp_business_account') continue;\n\n  for (const entry of body.entry ?? []) {\n    for (const change of entry.changes ?? []) {\n      if (change.field !== 'messages') continue;\n\n      const value = change.value ?? {};\n      const contacts = new Map(\n        (value.contacts ?? []).map((contact) => [contact.wa_id, contact.profile?.name ?? null]),\n      );\n\n      for (const message of value.messages ?? []) {\n        const text = normaliseText(message).trim();\n        const lowered = text.toLowerCase();\n\n        results.push({\n          json: {\n            waMessageId: message.id,\n            from: message.from,\n            name: contacts.get(message.from) ?? null,\n            phoneNumberId: value.metadata?.phone_number_id ?? null,\n            displayPhoneNumber: value.metadata?.display_phone_number ?? null,\n            timestamp: message.timestamp ? Number(message.timestamp) : Math.floor(Date.now() / 1000),\n            type: message.type,\n            text,\n            isOptOut: OPT_OUT_WORDS.some((word) => lowered === word || lowered.startsWith(word + ' ')),\n            receivedAt: new Date().toISOString(),\n          },\n        });\n      }\n    }\n  }\n}\n\nreturn results;"
+      },
+      "id": "1f0c1a10-0007-4a01-9b01-000000000007",
+      "name": "Parse Meta Events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        140,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1f0c1a10-0008-4a01-9b01-000000000008-c1",
+              "leftValue": "={{ $json.isOptOut ? 'yes' : 'no' }}",
+              "rightValue": "yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1f0c1a10-0008-4a01-9b01-000000000008",
+      "name": "Opt-Out Keyword?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        400,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CRM_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.CRM_API_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'whatsapp.opt_out', source: 'whatsapp_cloud_api', do_not_contact: true, phone: $json.from, name: $json.name, message: $json.text, wa_message_id: $json.waMessageId, received_at: $json.receivedAt }) }}",
+        "options": {}
+      },
+      "id": "1f0c1a10-0009-4a01-9b01-000000000009",
+      "name": "Flag Opt-Out in CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $('Parse Meta Events').item.json.phoneNumberId }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WHATSAPP_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $('Parse Meta Events').item.json.from, type: 'text', text: { preview_url: false, body: \"You are opted out and will not receive further messages from us. Reply START if you change your mind.\" } }) }}",
+        "options": {}
+      },
+      "id": "1f0c1a10-0010-4a01-9b01-000000000010",
+      "name": "Send Opt-Out Confirmation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Deterministic keyword scoring — no external AI call, no data leaves your n8n instance.\n// Replace or extend the keyword lists to match how your buyers actually ask.\nconst HOT_KEYWORDS = [\n  'price', 'pricing', 'cost', 'quote', 'budget', 'proposal',\n  'demo', 'book', 'call', 'consultation', 'hire', 'buy',\n  'timeline', 'how much', 'get started', 'start',\n];\nconst SERVICE_KEYWORDS = [\n  'website', 'app', 'automation', 'whatsapp', 'crm', 'seo', 'ads', 'n8n', 'store', 'shop', 'integration',\n];\n\nfor (const item of $input.all()) {\n  const lead = item.json;\n  const text = String(lead.text ?? '').toLowerCase();\n  const hits = HOT_KEYWORDS.filter((keyword) => text.includes(keyword));\n  const services = SERVICE_KEYWORDS.filter((keyword) => text.includes(keyword));\n  const score = Math.min(100, hits.length * 20 + (services.length ? 20 : 0) + (lead.name ? 10 : 0));\n  const temperature = score >= 40 ? 'hot' : 'warm';\n\n  const firstName = (lead.name ?? '').trim().split(/\\s+/)[0] || 'there';\n\n  lead.score = score;\n  lead.temperature = temperature;\n  lead.matchedKeywords = hits;\n  lead.interestedIn = services;\n  lead.qualifiedAt = new Date().toISOString();\n\n  // Reply copy lives here so both branches stay one expression away from the send node.\n  lead.replyTextHot =\n    'Hi ' + firstName + ', thanks for reaching out — happy to help. I will send a fixed-scope quote with pricing and a timeline. ' +\n    'What is the best email or time for a quick 15-minute call? A human from our team replies here during business hours.';\n  lead.replyTextWarm =\n    'Hi ' + firstName + ', thanks for your message — we have got it and a human from our team will reply here shortly. ' +\n    'If you can share a little more about what you need (and your budget range), we can come back with a fixed-scope quote.';\n\n  item.json = lead;\n}\n\nreturn $input.all();"
+      },
+      "id": "1f0c1a10-0011-4a01-9b01-000000000011",
+      "name": "Score Lead Intent",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CRM_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.CRM_API_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ event: 'whatsapp.lead', source: 'whatsapp_cloud_api', wa_message_id: $json.waMessageId, phone: $json.from, name: $json.name, message: $json.text, score: $json.score, temperature: $json.temperature, matched_keywords: $json.matchedKeywords, interested_in: $json.interestedIn, phone_number_id: $json.phoneNumberId, received_at: $json.receivedAt }) }}",
+        "options": {}
+      },
+      "id": "1f0c1a10-0012-4a01-9b01-000000000012",
+      "name": "Create or Update CRM Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "1f0c1a10-0013-4a01-9b01-000000000013-c1",
+              "leftValue": "={{ $('Score Lead Intent').item.json.temperature }}",
+              "rightValue": "hot",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1f0c1a10-0013-4a01-9b01-000000000013",
+      "name": "Hot Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $('Score Lead Intent').item.json.phoneNumberId }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WHATSAPP_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $('Score Lead Intent').item.json.from, type: 'text', text: { preview_url: false, body: $('Score Lead Intent').item.json.replyTextHot } }) }}",
+        "options": {}
+      },
+      "id": "1f0c1a10-0014-4a01-9b01-000000000014",
+      "name": "Send WhatsApp Reply (Hot)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1460,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/{{ $('Score Lead Intent').item.json.phoneNumberId }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.WHATSAPP_ACCESS_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to: $('Score Lead Intent').item.json.from, type: 'text', text: { preview_url: false, body: $('Score Lead Intent').item.json.replyTextWarm } }) }}",
+        "options": {}
+      },
+      "id": "1f0c1a10-0015-4a01-9b01-000000000015",
+      "name": "Send WhatsApp Reply (Warm)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1460,
+        320
+      ]
+    }
+  ],
+  "connections": {
+    "WhatsApp Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify Token OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Token OK?": {
+      "main": [
+        [
+          {
+            "node": "Respond: hub.challenge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Meta Event Body?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Meta Event Body?": {
+      "main": [
+        [
+          {
+            "node": "Respond: 200 EVENTS_RECEIVED",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond: 403 Forbidden",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond: 200 EVENTS_RECEIVED": {
+      "main": [
+        [
+          {
+            "node": "Parse Meta Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond: hub.challenge": {
+      "main": [
+        []
+      ]
+    },
+    "Respond: 403 Forbidden": {
+      "main": [
+        []
+      ]
+    },
+    "Parse Meta Events": {
+      "main": [
+        [
+          {
+            "node": "Opt-Out Keyword?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Opt-Out Keyword?": {
+      "main": [
+        [
+          {
+            "node": "Flag Opt-Out in CRM",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Score Lead Intent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag Opt-Out in CRM": {
+      "main": [
+        [
+          {
+            "node": "Send Opt-Out Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Lead Intent": {
+      "main": [
+        [
+          {
+            "node": "Create or Update CRM Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create or Update CRM Lead": {
+      "main": [
+        [
+          {
+            "node": "Hot Lead?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hot Lead?": {
+      "main": [
+        [
+          {
+            "node": "Send WhatsApp Reply (Hot)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send WhatsApp Reply (Warm)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "active": false,
+  "versionId": "5a1f0c1a-1000-4a01-9b01-000000000001",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

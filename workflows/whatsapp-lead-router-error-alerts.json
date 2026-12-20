@@ -1,0 +1,92 @@
+{
+  "name": "WhatsApp Lead Router — Error Alerts",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "2f0c1a10-0001-4a01-9b01-000000000001",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Builds a short, readable alert message from the n8n Error Trigger payload.\nconst execution = $json.execution ?? {};\nconst workflow = $json.workflow ?? {};\nconst trigger = $json.trigger ?? {};\n\nconst lines = [\n  ':rotating_light: n8n workflow failed: ' + (workflow.name ?? 'unknown workflow'),\n  'Execution: ' + (execution.id ?? 'n/a') + ' — ' + (execution.url ?? ''),\n  'Failed node: ' + (execution.lastNodeExecuted ?? 'unknown'),\n  'Error: ' + (execution.error?.message ?? 'no message'),\n  'Mode: ' + (execution.mode ?? 'n/a') + (trigger.error ? ' (trigger error)' : ''),\n];\n\nreturn [{ json: { alertText: lines.join('\\n') } }];"
+      },
+      "id": "2f0c1a10-0002-4a01-9b01-000000000002",
+      "name": "Format Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.ALERT_WEBHOOK_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.alertText }) }}",
+        "options": {}
+      },
+      "id": "2f0c1a10-0003-4a01-9b01-000000000003",
+      "name": "Send Alert (Slack-compatible webhook)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        80,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Alert": {
+      "main": [
+        [
+          {
+            "node": "Send Alert (Slack-compatible webhook)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "active": false,
+  "versionId": "5a1f0c1a-2000-4a01-9b01-000000000001",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

@@ -1,0 +1,12 @@
+# local env files (never commit real tokens)
+.env
+.env*.local
+
+# n8n local data
+.n8n/
+*.sqlite
+*.sqlite-journal
+
+# misc
+.DS_Store
+node_modules/
